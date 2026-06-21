@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>WasteWise | Sanitation Field Dashboard</title>
+    
+    <!-- High Contrast Tailwind -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'hc-dark': '#0f172a',
+                        'hc-light': '#ffffff',
+                        'hc-red': '#dc2626',
+                        'hc-yellow': '#eab308',
+                        'hc-green': '#16a34a',
+                        'hc-blue': '#2563eb'
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Icons & React -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        /* Mobile-first map sizing */
+        #map { height: 400px; width: 100%; z-index: 10; border: 2px solid #0f172a; border-radius: 0.5rem; }
+        
+        /* High contrast focus rings for outdoor visibility */
+        button:focus, input:focus { outline: 4px solid #2563eb; outline-offset: 2px; }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans text-hc-dark antialiased">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // Standard AgentOS Auth Pattern Mock
+        const getAuthToken = () => localStorage.getItem('agentos_token') || 'dev_token';
+
+        // Mock Bin Data for Map
+        const mockBins = [
+            { id: "B_101", lat: 12.9730, lng: 77.5960, fill: 96, is_anchor: true },
+            { id: "B_102", lat: 12.9750, lng: 77.5910, fill: 85, is_anchor: false },
+            { id: "B_103", lat: 12.9780, lng: 77.5990, fill: 99, is_anchor: false },
+            { id: "B_104", lat: 12.9810, lng: 77.5900, fill: 60, is_anchor: true },
+            { id: "B_105", lat: 12.9850, lng: 77.5850, fill: 90, is_anchor: false }
+        ];
+
+        function MapComponent({ bins }) {
+            const mapRef = React.useRef(null);
+            
+            React.useEffect(() => {
+                if (!mapRef.current) {
+                    mapRef.current = L.map('map').setView([12.9780, 77.5946], 14);
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+                        attribution: '© OpenStreetMap contributors © CARTO'
+                    }).addTo(mapRef.current);
+                }
+
+                // Clear existing markers
+                mapRef.current.eachLayer((layer) => {
+                    if (layer instanceof L.CircleMarker || layer instanceof L.Marker) {
+                        mapRef.current.removeLayer(layer);
+                    }
+                });
+
+                bins.forEach(bin => {
+                    const color = bin.fill >= 95 ? '#dc2626' : (bin.fill > 75 ? '#eab308' : '#16a34a');
+                    const radius = bin.is_anchor ? 12 : 8;
+                    const weight = bin.is_anchor ? 4 : 2;
+                    
+                    L.circleMarker([bin.lat, bin.lng], {
+                        color: '#0f172a',
+                        weight: weight,
+                        fillColor: color,
+                        fillOpacity: 1.0,
+                        radius: radius
+                    }).addTo(mapRef.current)
+                      .bindPopup(`<b>Bin ${bin.id}</b><br/>Fill: ${bin.fill}%<br/>${bin.is_anchor ? '📡 Active Sensor' : '🤖 Inferred Fill'}`);
+                });
+            }, [bins]);
+
+            return <div id="map"></div>;
+        }
+
+        function Dashboard() {
+            const [wardData, setWardData] = React.useState(null);
+            const [loading, setLoading] = React.useState(false);
+            const [collectedBins, setCollectedBins] = React.useState(new Set());
+
+            const generateRoutes = async () => {
+                setLoading(true);
+                try {
+                    const res = await fetch('/api/v1/wastewise/wards/ward_demo_123/generate-routes', { 
+                        method: 'POST',
+                        headers: { 'X-AgentOS-Service-Token': getAuthToken() }
+                    });
+                    const data = await res.json();
+                    
+                    // Inject mock bin IDs into the routes for UI demonstration of checkboxes
+                    const enhancedRoutes = data.routes.map((r, i) => ({
+                        ...r,
+                        bins: i === 0 ? [] : [{id: "B_102"}, {id: "B_105"}, {id: "B_104"}, {id: "B_103"}, {id: "B_101"}]
+                    }));
+                    data.routes = enhancedRoutes;
+                    
+                    setWardData(data);
+                } catch (e) {
+                    console.error("Failed to fetch routes", e);
+                }
+                setLoading(false);
+            };
+            
+            const toggleCollection = (binId) => {
+                const newSet = new Set(collectedBins);
+                if (newSet.has(binId)) {
+                    newSet.delete(binId);
+                } else {
+                    newSet.add(binId);
+                    // Mock write-back to collection_logs
+                    console.log(`POST /api/v1/wastewise/collection-logs for Bin ${binId} -> Collected`);
+                }
+                setCollectedBins(newSet);
+            };
+
+            return (
+                <div className="max-w-7xl mx-auto p-4 md:p-6 lg:p-8">
+                    {/* Header - High Contrast */}
+                    <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 pb-4 border-b-4 border-hc-dark gap-4">
+                        <div>
+                            <h1 className="text-3xl font-black text-hc-dark flex items-center gap-3 tracking-tight">
+                                <i data-lucide="trash-2" className="w-8 h-8 text-hc-blue"></i> 
+                                WASTEWISE FIELD OPS
+                            </h1>
+                            <p className="text-gray-700 font-bold uppercase tracking-wide mt-1">Ward 42 • Indiranagar</p>
+                        </div>
+                        <button 
+                            onClick={generateRoutes}
+                            disabled={loading}
+                            className="w-full sm:w-auto bg-hc-blue hover:bg-blue-800 text-white text-lg px-8 py-4 rounded-md font-bold shadow-lg transition-colors disabled:opacity-50 border-2 border-hc-dark"
+                        >
+                            {loading ? "CALCULATING..." : "GENERATE TODAY'S ROUTES"}
+                        </button>
+                    </header>
+
+                    {wardData ? (
+                        <div className="space-y-8">
+                            
+                            {/* Brief Panel */}
+                            <div className="bg-hc-light p-6 rounded-lg shadow-md border-l-8 border-hc-blue border-y-2 border-r-2 border-y-hc-dark border-r-hc-dark">
+                                <h2 className="text-xl font-black text-hc-dark mb-3 flex items-center gap-2 uppercase">
+                                    <i data-lucide="bell-ring" className="w-6 h-6 text-hc-blue"></i>
+                                    OFFICER BRIEFING
+                                </h2>
+                                <p className="text-hc-dark leading-relaxed text-lg font-medium bg-gray-100 p-4 rounded border-2 border-gray-300">
+                                    "{wardData.brief}"
+                                </p>
+                                {wardData.sensor_recommendations && (
+                                    <div className="mt-4 p-4 bg-yellow-50 border-2 border-hc-yellow rounded">
+                                        <h3 className="font-bold text-yellow-900 uppercase mb-1">Sensor Placement Recommended</h3>
+                                        <p className="text-yellow-800 font-medium whitespace-pre-line">{wardData.sensor_recommendations}</p>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Map View */}
+                            <div className="bg-hc-light p-4 rounded-lg shadow-md border-2 border-hc-dark">
+                                <h2 className="text-xl font-black text-hc-dark mb-4 uppercase">Live Priority Map</h2>
+                                <MapComponent bins={mockBins} />
+                                <div className="flex flex-wrap gap-4 mt-4 text-sm font-bold">
+                                    <div className="flex items-center gap-2"><span className="w-4 h-4 bg-hc-red border-2 border-hc-dark rounded-full"></span> Critical (>95%)</div>
+                                    <div className="flex items-center gap-2"><span className="w-4 h-4 bg-hc-yellow border-2 border-hc-dark rounded-full"></span> Moderate (>75%)</div>
+                                    <div className="flex items-center gap-2"><span className="w-4 h-4 bg-hc-green border-2 border-hc-dark rounded-full"></span> Low</div>
+                                    <div className="flex items-center gap-2 ml-auto"><span className="w-6 h-6 border-4 border-hc-dark rounded-full flex items-center justify-center text-xs">A</span> Anchor Sensor</div>
+                                </div>
+                            </div>
+
+                            {/* Route Sheets */}
+                            <div>
+                                <h2 className="text-2xl font-black text-hc-dark mb-6 uppercase border-b-4 border-hc-dark inline-block pr-8 pb-1">Truck Route Sheets</h2>
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                    {wardData.routes.map((route, i) => (
+                                        <div key={i} className="bg-hc-light border-4 border-hc-dark rounded-lg overflow-hidden shadow-lg">
+                                            <div className="bg-hc-dark text-white p-4 flex justify-between items-center">
+                                                <span className="font-black text-xl tracking-wider">TRUCK {route.truck_id.toUpperCase()}</span>
+                                                <span className="text-sm font-bold bg-hc-blue px-3 py-1 border-2 border-white rounded">MANIFEST</span>
+                                            </div>
+                                            
+                                            <div className="p-4 bg-gray-100 border-b-4 border-hc-dark flex justify-between font-bold text-hc-dark">
+                                                <span>{route.total_bins} Bins Assigned</span>
+                                                <span>Est Load: {route.load_liters} L</span>
+                                            </div>
+
+                                            <div className="p-0">
+                                                {route.bins.length > 0 ? (
+                                                    <ul className="divide-y-2 divide-gray-300">
+                                                        {route.bins.map((bin, idx) => {
+                                                            const isCollected = collectedBins.has(bin.id);
+                                                            return (
+                                                                <li key={idx} className={`p-4 flex items-center gap-4 transition-colors ${isCollected ? 'bg-green-50' : 'hover:bg-gray-50'}`}>
+                                                                    <button 
+                                                                        onClick={() => toggleCollection(bin.id)}
+                                                                        className={`flex-shrink-0 w-12 h-12 border-4 rounded flex items-center justify-center transition-colors
+                                                                            ${isCollected ? 'bg-hc-green border-hc-dark text-white' : 'bg-white border-hc-dark'}`}
+                                                                    >
+                                                                        {isCollected && <i data-lucide="check" className="w-8 h-8 font-bold"></i>}
+                                                                    </button>
+                                                                    <div className="flex-grow">
+                                                                        <p className={`font-black text-lg ${isCollected ? 'text-green-900 line-through' : 'text-hc-dark'}`}>Bin {bin.id}</p>
+                                                                        <p className="text-sm font-bold text-gray-600">Route Seq #{idx + 1}</p>
+                                                                    </div>
+                                                                    {!isCollected && mockBins.find(b => b.id === bin.id)?.fill >= 95 && (
+                                                                        <span className="text-xs font-black bg-hc-red text-white px-2 py-1 rounded border-2 border-hc-dark">OVERFLOW</span>
+                                                                    )}
+                                                                </li>
+                                                            );
+                                                        })}
+                                                    </ul>
+                                                ) : (
+                                                    <div className="p-8 text-center text-gray-500 font-bold">
+                                                        No bins assigned to this truck today.
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="text-center py-20">
+                            <i data-lucide="map-pin" className="w-24 h-24 mx-auto mb-6 opacity-20 text-hc-dark"></i>
+                            <p className="text-xl font-bold text-gray-500 max-w-md mx-auto">Waiting for sync. Tap "Generate Today's Routes" to pull the latest VRP manifest from headquarters.</p>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<Dashboard />);
+    </script>
+    <script>
+        setTimeout(() => lucide.createIcons(), 100);
+    </script>
+</body>
+</html>

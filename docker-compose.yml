@@ -1,0 +1,51 @@
+version: "3.8"
+
+services:
+  wastewise-api:
+    build: .
+    container_name: wastewise_api
+    ports:
+      - "8018:8018"
+    volumes:
+      - ./server:/app/server
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql://agentos:secret@postgres:5432/agentos
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+    command: ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8018", "--reload"]
+    depends_on:
+      - redis
+      - postgres
+
+  wastewise-worker:
+    build: .
+    container_name: wastewise_worker
+    volumes:
+      - ./server:/app/server
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql://agentos:secret@postgres:5432/agentos
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+    command: ["celery", "-A", "server.worker.celery_app", "worker", "-B", "--loglevel=info"]
+    depends_on:
+      - redis
+      - postgres
+
+  redis:
+    image: redis:7-alpine
+    container_name: wastewise_redis
+    ports:
+      - "6386:6379"
+
+  postgres:
+    # We use the combined timescale + postgis image to support both spatial and time-series data
+    image: timescale/timescaledb-postgis:latest-pg15
+    container_name: wastewise_postgres
+    environment:
+      POSTGRES_USER: agentos
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: agentos
+    ports:
+      - "5441:5432"
